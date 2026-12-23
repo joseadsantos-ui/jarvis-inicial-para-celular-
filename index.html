@@ -14,7 +14,7 @@ nav{display:flex;flex-wrap:wrap}#text{flex:1;min-width:0}
 <div id="waves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
 <div id="status"></div>
 <div id="log" aria-live="polite"></div>
-<nav><input id="text" placeholder="Digite um comando" aria-label="Comando"><button id="send">Enviar</button><button id="err">Errou</button><button id="exp">Backup</button><button id="ver">Aprendidos</button><label>Restaurar <input id="imp" type="file" accept=".json"></label><button id="wake" aria-pressed="false">Chamar por nome: desligado</button></nav>
+<nav><input id="text" placeholder="Digite um comando" aria-label="Comando"><button id="send">Enviar</button><button id="err">Errou</button><button id="exp">Backup</button><button id="ver">Aprendidos</button><button id="diag">Testar voz</button><label>Restaurar <input id="imp" type="file" accept=".json"></label><button id="wake" aria-pressed="false">Chamar por nome: desligado</button></nav>
 <script>
 // Cérebro próprio: compara a frase com exemplos (vizinho mais próximo). Sem IA externa.
 const norm=t=>t.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z0-9+\-*/.,\s]/g,' ').replace(/\s+/g,' ').trim();
@@ -173,8 +173,15 @@ $('wake').onclick=()=>Voz?modo(!ativo):line('Sistema','Sem reconhecimento de voz
 document.onvisibilitychange=()=>{if(!document.hidden&&ativo)modo(true)};
 $('mic').onclick=()=>{modo(false);const R=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!R)return line('Sistema','Sem reconhecimento de voz neste navegador. Digite.');
- speechSynthesis.cancel();const r=new R();r.lang='pt-BR';r.onresult=e=>send(e.results[0][0].transcript);
- r.onerror=e=>line('Sistema','Erro no microfone: '+e.error);r.start()};
+ speechSynthesis.cancel();ouvirUmaVez(send);};
+function ouvirUmaVez(fim){
+ const R=window.SpeechRecognition||window.webkitSpeechRecognition,r=new R();let ok=false;r.lang='pt-BR';
+ r.onstart=()=>$('mic').textContent='Ouvindo...';
+ r.onresult=e=>{ok=true;fim(e.results[0][0].transcript)};
+ r.onerror=e=>{ok=true;line('Sistema','Erro no microfone ('+e.error+'). '+(ERROS[e.error]||''))};
+ r.onend=()=>{$('mic').textContent='Tocar e falar';if(!ok)line('Sistema','Não ouvi nada. Fale logo após aparecer "Ouvindo".')};
+ try{r.start()}catch(e){line('Sistema','O microfone não iniciou: '+e.message)}
+}
 $('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());
  if(!Array.isArray(d.ex)||!Array.isArray(d.fatos))throw 0;
  if(confirm('Substituir a memória atual por este backup?')){mem=d;salvar();location.reload()}}catch{line('Sistema','Arquivo de backup inválido.')}};
@@ -186,5 +193,18 @@ function aprendidos(){
   b.onclick=()=>{mem.ex=mem.ex.filter(y=>y!==x);salvar();b.remove();estado()};$('log').append(b);b.scrollIntoView()});
 }
 $('ver').onclick=aprendidos;
+const ERROS={'not-allowed':'Permissão negada. Libere o microfone nas configurações do site.',
+ 'service-not-allowed':'O serviço de voz do aparelho está bloqueado ou desativado.',network:'O reconhecimento precisa de internet.',
+ 'audio-capture':'Nenhum microfone disponível, ou outro app está usando.','no-speech':'Nada foi captado.','language-not-supported':'Português não disponível.'};
+$('diag').onclick=async()=>{
+ modo(false);const diga=t=>line('Teste',t,true),R=window.SpeechRecognition||window.webkitSpeechRecognition;
+ diga('Endereço seguro (HTTPS): '+(isSecureContext?'sim':'NÃO'));
+ diga('Reconhecimento de voz: '+(R?'disponível':'NÃO existe neste navegador'));
+ diga('Navegador: '+navigator.userAgent);
+ const u=new SpeechSynthesisUtterance('Teste de voz');u.lang='pt-BR';u.onstart=()=>diga('Fala: funcionando');u.onerror=e=>diga('Fala: erro '+e.error);speechSynthesis.speak(u);
+ try{(await navigator.mediaDevices.getUserMedia({audio:true})).getTracks().forEach(t=>t.stop());diga('Permissão do microfone: liberada')}
+ catch(e){return diga('Permissão do microfone: FALHOU ('+e.name+')')}
+ if(R){diga('Agora diga "Jarvis".');ouvirUmaVez(t=>diga('Ouvi: '+t))}
+};
 navigator.serviceWorker?.register('sw.js').catch(()=>{});
 </script></body></html>
