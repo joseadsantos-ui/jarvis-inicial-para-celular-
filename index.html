@@ -1,71 +1,135 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>JARVIS</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#04101f"><link rel="manifest" href="manifest.json">
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;600&display=swap" rel="stylesheet">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#04101f"><link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icone-192.png">
 <style>
-body{margin:auto;max-width:560px;height:100dvh;box-sizing:border-box;padding:12px;display:flex;flex-direction:column;background:#04101f;color:#d8f1ff;font:16px "Chakra Petch",sans-serif}
-#mic{width:150px;height:150px;flex:none;margin:16px auto;border-radius:50%;border:3px double #3cc8ff;box-shadow:0 0 30px #3cc8ff66,inset 0 0 40px #3cc8ff44}
-#mic.on{animation:p .7s infinite alternate}@keyframes p{to{transform:scale(1.08);box-shadow:0 0 55px #3cc8ff}}
-@media(prefers-reduced-motion:reduce){#mic.on{animation:none;background:#3cc8ff44}}
+body{margin:auto;max-width:560px;height:100dvh;box-sizing:border-box;padding:12px;display:flex;flex-direction:column;background:#04101f;color:#d8f1ff;font:16px system-ui}
+#mic{width:140px;height:140px;flex:none;margin:12px auto;border-radius:50%;border:3px double #3cc8ff;box-shadow:0 0 30px #3cc8ff66,inset 0 0 40px #3cc8ff44}
 #log{flex:1;overflow:auto;border-block:1px solid #1d4a6e}a{color:#3cc8ff;display:block;padding:10px 0}
-input,button{font:inherit;background:#0a1e36;color:inherit;border:1px solid #3cc8ff;padding:12px}
-nav{display:flex;gap:6px;padding-top:8px}#text{flex:1;min-width:0}
+input,button{font:inherit;background:#0a1e36;color:inherit;border:1px solid #3cc8ff;padding:10px;margin:2px}
+nav{display:flex;flex-wrap:wrap}#text{flex:1;min-width:0}
+#waves{display:flex;gap:6px;justify-content:center;align-items:center;height:28px;flex:none}#waves i{width:5px;height:6px;background:#3cc8ff}
+.fala #waves i{animation:w .5s infinite alternate}#waves i:nth-child(even){animation-delay:.25s}@keyframes w{to{height:28px}}
+@media(prefers-reduced-motion:reduce){.fala #waves i{animation:none;height:20px}}#status{text-align:center;font-size:13px;opacity:.8}
 </style></head><body>
 <button id="mic">Tocar e falar</button>
+<div id="waves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+<div id="status"></div>
 <div id="log" aria-live="polite"></div>
-<nav><input id="text" placeholder="Digite um comando" aria-label="Comando"><button id="send">Enviar</button><button id="cfg">Chave</button></nav>
+<nav><input id="text" placeholder="Digite um comando" aria-label="Comando"><button id="send">Enviar</button><button id="err">Errou</button><button id="exp">Backup</button><label>Restaurar <input id="imp" type="file" accept=".json"></label><button id="wake" aria-pressed="false">Chamar por nome: desligado</button></nav>
+<script>
+// Cérebro próprio: compara a frase com exemplos (vizinho mais próximo). Sem IA externa.
+const norm=t=>t.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z0-9+\-*/.,\s]/g,' ').replace(/\s+/g,' ').trim();
+const palavra=w=>w.replace(/[.,]+$/,'');
+function pistas(t){const s=new Set();for(const w of norm(t).split(' ').map(palavra)){if(!w||/\d/.test(w)||w==='jarvis')continue;s.add(w);
+ const x=' '+w+' ';for(let i=0;i<x.length-2;i++)s.add('#'+x.slice(i,i+3))}return s}
+const SEMENTES=Object.entries({youtube:['toca no youtube','pesquisa no youtube','procura no youtube','quero ouvir'],mapa:['onde fica','abre o mapa de','como chegar em','me leva para'],
+ ligar:['ligar para','telefona para'],whatsapp:['manda no whatsapp','mensagem no zap'],hora:['que horas são','me diz as horas'],data:['que dia é hoje','qual a data de hoje'],
+ lembrar:['lembre que','anote que','guarde que','não me deixe esquecer que'],listar:['o que você lembra','o que você anotou']}).flatMap(([i,l])=>l.map(f=>({f,i})));
+const BASICO=[
+ [['oi','olá','e aí'],'Olá. Em que posso ajudar?'],
+ [['bom dia'],'Bom dia.'],[['boa tarde'],'Boa tarde.'],[['boa noite'],'Boa noite.'],
+ [['tudo bem','como você está'],'Operando normalmente. E você?'],
+ [['obrigado','obrigada','valeu'],'Disponha.'],
+ [['tchau','até mais'],'Até mais.'],
+ [['quem é você','qual o seu nome'],'Sou o JARVIS, um assistente em construção.'],
+ [['o que você faz','me ajuda','ajuda','comandos'],'Abro buscas no YouTube e no mapa, preparo ligação e WhatsApp, digo hora e data, anoto lembretes e faço contas com dois números. O resto você me ensina.'],
+].flatMap(([fs,r])=>fs.map(f=>({f,i:'resposta',r})));
+// uma operação entre dois números, sem eval
+const OPS={'+':(a,b)=>a+b,'mais':(a,b)=>a+b,'-':(a,b)=>a-b,'menos':(a,b)=>a-b,'*':(a,b)=>a*b,'x':(a,b)=>a*b,'vezes':(a,b)=>a*b,'/':(a,b)=>a/b,'dividido por':(a,b)=>a/b};
+function conta(frase){
+ const t=frase.toLowerCase().replace(/(\d),(\d)/g,'$1.$2').replace(/[?!]+\s*$/,'').replace(/^\s*(jarvis,?\s*)?(quanto (é|e|dá|da)|calcule|calcula)\s+/,'').trim();
+ const m=t.match(/^(\d+(?:\.\d+)?)\s*(\+|-|\*|\/|x|mais|menos|vezes|dividido por)\s*(\d+(?:\.\d+)?)$/);
+ if(!m)return null;const r=OPS[m[2]](+m[1],+m[3]);
+ return Number.isFinite(r)?'Resultado: '+r.toLocaleString('pt-BR',{maximumFractionDigits:6}):'Não dá para dividir por zero.';
+}
+function classificar(frase,aprendidos=[]){
+ const c=conta(frase);if(c)return{i:'resposta',r:c,nota:1};
+ const a=pistas(frase);let melhor={i:null,nota:0};
+ for(const ex of [...SEMENTES,...BASICO,...aprendidos]){
+  const b=pistas(ex.f);let n=0;for(const p of b)if(a.has(p))n++;
+  if(!n)continue;
+  // resposta ensinada exige frase quase igual; ação aceita conteúdo extra
+  const nota=ex.i==='resposta'?n/(a.size+b.size-n):0.7*n/b.size+0.3*n/Math.sqrt(a.size*b.size);
+  if(nota>=melhor.nota)melhor={...ex,nota};
+ }
+ return melhor.nota>=(melhor.i==='resposta'?0.6:0.55)?melhor:{i:null,nota:melhor.nota};
+}
+// conteúdo = frase sem as palavras de comando nas pontas
+function conteudo(frase,intencao,aprendidos=[]){
+ const gatilhos=new Set('jarvis por favor o a de do da no na para pra em que'.split(' '));
+ for(const ex of [...SEMENTES,...aprendidos])if(ex.i===intencao)for(const w of norm(ex.g??ex.f).split(' '))gatilhos.add(w);
+ const w=frase.trim().split(/\s+/),comando=x=>gatilhos.has(palavra(norm(x)));
+ while(w.length&&comando(w[0]))w.shift();
+ while(w.length&&comando(w.at(-1)))w.pop();
+ return w.join(' ');
+}
+if(typeof module!=='undefined')module.exports={classificar,conteudo};
+</script>
 <script>
 const $=id=>document.getElementById(id);
-const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
-const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{line('Sistema','Não consegui salvar neste navegador.')}};
-let history=load('history',[]),facts=load('facts',[]),busy=false;
-function line(who,t){const p=document.createElement('p');p.textContent=who+': '+t;$('log').append(p);p.scrollIntoView()}
-function askKey(){const k=prompt('Chave da API OpenAI (fica salva só neste aparelho)');if(k)save('key',k.trim())}
-function speak(t){const u=new SpeechSynthesisUtterance(t);u.lang='pt-BR';u.pitch=.5;
- u.onstart=()=>$('mic').classList.add('on');u.onend=u.onerror=()=>$('mic').classList.remove('on');speechSynthesis.cancel();speechSynthesis.speak(u)}
-const tool=(name,description,props)=>({type:'function',name,description,strict:true,parameters:{type:'object',additionalProperties:false,required:Object.keys(props),properties:props}});
-const str={type:'string'};
-const TOOLS=[
- tool('acao','Prepara um link que o usuário toca para concluir. youtube: busca; mapa: lugar; ligar: número; whatsapp: texto da mensagem.',{tipo:{type:'string',enum:['youtube','mapa','ligar','whatsapp']},valor:str}),
- tool('lembrar','Salva um fato, somente se o usuário pedir.',{fato:str}),
- tool('esquecer','Apaga um fato pelo número na lista.',{numero:{type:'integer'}})];
-const LINKS={youtube:v=>'https://www.youtube.com/results?search_query='+v,mapa:v=>'https://www.google.com/maps/search/?api=1&query='+v,
- ligar:v=>'tel:'+v,whatsapp:v=>'https://wa.me/?text='+v};
-function run(name,a){
- if(name==='lembrar'){facts.push(a.fato);save('facts',facts);return 'salvo'}
- if(name==='esquecer'){if(!facts[a.numero])return 'número inexistente';facts.splice(a.numero,1);save('facts',facts);return 'apagado'}
- if(name!=='acao'||!LINKS[a.tipo])return 'ação não autorizada';
- const el=document.createElement('a');el.href=LINKS[a.tipo](encodeURIComponent(a.valor));el.target='_blank';el.rel='noopener';
- el.textContent='Toque para abrir '+a.tipo+': '+a.valor;$('log').append(el);el.scrollIntoView();
- return 'link exibido; o usuário ainda precisa tocar';
+let mem={ex:[],fatos:[]};try{mem=JSON.parse(localStorage.getItem('jarvis'))||mem}catch{}
+const salvar=()=>localStorage.setItem('jarvis',JSON.stringify(mem));
+let ultima='';
+const estado=()=>$('status').textContent=(navigator.onLine?'Online':'Offline')+' · '+mem.ex.length+' exemplos aprendidos · '+mem.fatos.length+' anotações';
+function line(who,t,antigo){if(!antigo){(mem.log??=[]).push([who,t]);mem.log=mem.log.slice(-50);salvar()}estado();const p=document.createElement('p');p.textContent=who+': '+t;$('log').append(p);p.scrollIntoView()}
+function diz(t){line('JARVIS',t);const u=new SpeechSynthesisUtterance(t);u.lang='pt-BR';u.pitch=.5;u.onstart=()=>document.body.classList.add('fala');u.onend=u.onerror=()=>{document.body.classList.remove('fala');falando=false;ouvir()};falando=true;rec?.abort();speechSynthesis.cancel();speechSynthesis.speak(u)}
+const Voz=window.SpeechRecognition||window.webkitSpeechRecognition,NOME=/\b(?:jarvis|járvis|jarves|djarvis)\b[\s,.!?]*(.*)/i;
+let ativo=false,falando=false,rec,chamado=0,tela;
+function ouvir(){
+ if(!ativo||falando||rec||document.hidden)return;
+ rec=new Voz();rec.lang='pt-BR';
+ rec.onresult=e=>{const t=e.results[0][0].transcript,m=t.match(NOME);
+  if(m&&!m[1]){chamado=Date.now();return diz('Pois não?')}
+  if(m||Date.now()-chamado<8000){chamado=0;send(m?m[1]:t)}};
+ rec.onerror=e=>{if(['not-allowed','network','service-not-allowed'].includes(e.error)){modo(false);line('Sistema','Microfone indisponível: '+e.error)}};
+ rec.onend=()=>{rec=null;setTimeout(ouvir,400)};
+ try{rec.start()}catch{rec=null}
 }
-async function think(text){
- const input=[...history,{role:'user',content:text}];
- for(let i=0;i<4;i++){
-  const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+load('key','')},
-   body:JSON.stringify({model:'gpt-6.2-sol',tools:TOOLS,input,instructions:'Você é JARVIS, assistente formal, breve e levemente irônico. Responda em português. Não diga que fez algo que só preparou. Fatos salvos (número: fato): '+facts.map((f,n)=>n+': '+f).join('; ')})});
-  const data=await r.json();
-  if(!r.ok)throw new Error(data.error?.message||r.status);
-  const calls=data.output.filter(o=>o.type==='function_call');
-  if(!calls.length){
-   const out=data.output.flatMap(o=>o.content||[]).map(c=>c.text||'').join('');
-   history=[...history,{role:'user',content:text},{role:'assistant',content:out}].slice(-20);save('history',history);return out}
-  input.push(...data.output,...calls.map(c=>({type:'function_call_output',call_id:c.call_id,output:run(c.name,JSON.parse(c.arguments))})));
- }
- return 'Não consegui concluir.';
+async function modo(v){
+ ativo=v;$('wake').textContent='Chamar por nome: '+(v?'ligado':'desligado');$('wake').setAttribute('aria-pressed',v);
+ if(!v){rec?.abort();tela?.release();return}
+ ouvir();try{tela=await navigator.wakeLock?.request('screen')}catch{}
 }
-async function send(t){
- if(!t.trim()||busy)return;if(!load('key',''))return askKey();
- busy=true;line('Você',t);$('text').value='';
- try{const a=await think(t);line('JARVIS',a);speak(a)}catch(e){line('Sistema','Falha: '+e.message)}
- busy=false;
+function link(url,rotulo){const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent=rotulo;$('log').append(a);a.scrollIntoView()}
+function agir(i,c,ex){
+ const q=encodeURIComponent(c);
+ if(i==='resposta')return diz(ex.r);
+ if(i==='hora')return diz('São '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}));
+ if(i==='data')return diz(new Date().toLocaleDateString('pt-BR',{dateStyle:'full'}));
+ if(i==='listar')return diz(mem.fatos.join('; ')||'Ainda não guardei nada.');
+ if(!c)return diz('Faltou dizer o conteúdo.');
+ if(i==='lembrar'){mem.fatos.push(c);salvar();return diz('Anotado.')}
+ if(i==='ligar'&&!/\d{8}/.test(c.replace(/\D/g,'')))return diz('Preciso do número. Ainda não leio seus contatos.');
+ const urls={youtube:'https://www.youtube.com/results?search_query='+q,mapa:'https://www.google.com/maps/search/?api=1&query='+q,ligar:'tel:'+c.replace(/[^\d+]/g,''),whatsapp:'https://wa.me/?text='+q};
+ link(urls[i],'Toque para abrir '+i+': '+c);diz('Pronto, falta você tocar.');
+}
+function ensinar(f){
+ const op=['youtube','mapa','ligar','whatsapp','lembrar','hora','data','listar'];
+ const e=prompt('Não sei o que fazer com: "'+f+'"\nDigite uma ação ('+op.join(', ')+') ou a resposta que devo dar:');
+ if(!e?.trim())return;
+ const i=e.trim().toLowerCase(),ex={f};
+ if(op.includes(i)){ex.i=i;
+  if(!['hora','data','listar'].includes(i)){const c=prompt('Qual parte da frase é o conteúdo?',f);if(c===null)return;ex.g=f.toLowerCase().replace(c.trim().toLowerCase(),' ').trim()}
+ }else Object.assign(ex,{i:'resposta',r:e.trim()});
+ mem.ex.push(ex);salvar();diz('Aprendido.');
+}
+function send(f){
+ f=f.trim();if(!f)return;line('Você',f);$('text').value='';ultima=f;
+ const r=classificar(f,mem.ex);
+ if(!r.i)return ensinar(f);
+ agir(r.i,conteudo(f,r.i,mem.ex),r);
 }
 $('send').onclick=()=>send($('text').value);$('text').onkeydown=e=>{if(e.key==='Enter')send($('text').value)};
-$('cfg').onclick=askKey;
-$('mic').onclick=()=>{const R=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!R)return line('Sistema','Este navegador não reconhece voz. Tente o Chrome, ou digite.');
- speechSynthesis.cancel();const r=new R();r.lang='pt-BR';r.onstart=()=>$('mic').textContent='Ouvindo';
- r.onend=()=>$('mic').textContent='Tocar e falar';r.onerror=e=>line('Sistema','Erro no microfone: '+e.error);
- r.onresult=e=>send(e.results[0][0].transcript);r.start()};
-history.forEach(m=>line(m.role==='user'?'Você':'JARVIS',m.content));
+$('err').onclick=()=>{if(!ultima)return;mem.ex=mem.ex.filter(x=>x.f!==ultima);ensinar(ultima)};
+$('exp').onclick=()=>link(URL.createObjectURL(new Blob([JSON.stringify(mem,null,1)],{type:'application/json'})),'Abrir backup da memória');
+$('wake').onclick=()=>Voz?modo(!ativo):line('Sistema','Sem reconhecimento de voz neste navegador.');
+document.onvisibilitychange=()=>{if(!document.hidden&&ativo)modo(true)};
+$('mic').onclick=()=>{modo(false);const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!R)return line('Sistema','Sem reconhecimento de voz neste navegador. Digite.');
+ speechSynthesis.cancel();const r=new R();r.lang='pt-BR';r.onresult=e=>send(e.results[0][0].transcript);
+ r.onerror=e=>line('Sistema','Erro no microfone: '+e.error);r.start()};
+$('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());
+ if(!Array.isArray(d.ex)||!Array.isArray(d.fatos))throw 0;
+ if(confirm('Substituir a memória atual por este backup?')){mem=d;salvar();location.reload()}}catch{line('Sistema','Arquivo de backup inválido.')}};
+onoffline=ononline=estado;
+(mem.log??[]).forEach(([w,t])=>line(w,t,true));estado();
 </script></body></html>
