@@ -14,7 +14,7 @@ nav{display:flex;flex-wrap:wrap}#text{flex:1;min-width:0}
 <div id="waves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
 <div id="status"></div>
 <div id="log" aria-live="polite"></div>
-<nav><input id="text" placeholder="Digite um comando" aria-label="Comando"><button id="send">Enviar</button><button id="err">Errou</button><button id="exp">Backup</button><label>Restaurar <input id="imp" type="file" accept=".json"></label><button id="wake" aria-pressed="false">Chamar por nome: desligado</button></nav>
+<nav><input id="text" placeholder="Digite um comando" aria-label="Comando"><button id="send">Enviar</button><button id="err">Errou</button><button id="exp">Backup</button><button id="ver">Aprendidos</button><label>Restaurar <input id="imp" type="file" accept=".json"></label><button id="wake" aria-pressed="false">Chamar por nome: desligado</button></nav>
 <script>
 // Cérebro próprio: compara a frase com exemplos (vizinho mais próximo). Sem IA externa.
 const norm=t=>t.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z0-9+\-*/.,\s]/g,' ').replace(/\s+/g,' ').trim();
@@ -37,8 +37,24 @@ const BASICO=[
 ].flatMap(([fs,r])=>fs.map(f=>({f,i:'resposta',r})));
 // uma operação entre dois números, sem eval
 const OPS={'+':(a,b)=>a+b,'mais':(a,b)=>a+b,'-':(a,b)=>a-b,'menos':(a,b)=>a-b,'*':(a,b)=>a*b,'x':(a,b)=>a*b,'vezes':(a,b)=>a*b,'/':(a,b)=>a/b,'dividido por':(a,b)=>a/b};
+const NUM={};
+'zero um dois três quatro cinco seis sete oito nove dez onze doze treze quatorze quinze dezesseis dezessete dezoito dezenove'.split(' ').forEach((w,i)=>NUM[w]=i);
+'vinte trinta quarenta cinquenta sessenta setenta oitenta noventa'.split(' ').forEach((w,i)=>NUM[w]=20+10*i);
+'cento duzentos trezentos quatrocentos quinhentos seiscentos setecentos oitocentos novecentos'.split(' ').forEach((w,i)=>NUM[w]=100*(i+1));
+Object.assign(NUM,{uma:1,duas:2,catorze:14,cem:100});
+// "cento e vinte e cinco" -> 125
+function numeros(t){
+ const w=t.split(' '),out=[],val=x=>Object.hasOwn(NUM,x)?NUM[x]:undefined,casa=n=>n>=100?100:n>=20?10:1;
+ for(let i=0;i<w.length;i++){
+  let n=val(w[i]);if(n===undefined){out.push(w[i]);continue}
+  let ult=n;
+  while(w[i+1]==='e'&&val(w[i+2])<casa(ult)){ult=val(w[i+2]);n+=ult;i+=2}
+  out.push(n);
+ }
+ return out.join(' ');
+}
 function conta(frase){
- const t=frase.toLowerCase().replace(/(\d),(\d)/g,'$1.$2').replace(/[?!]+\s*$/,'').replace(/^\s*(jarvis,?\s*)?(quanto (é|e|dá|da)|calcule|calcula)\s+/,'').trim();
+ const t=numeros(frase.toLowerCase()).replace(/(\d),(\d)/g,'$1.$2').replace(/[?!]+\s*$/,'').replace(/^\s*(jarvis,?\s*)?(quanto (é|e|dá|da)|calcule|calcula)\s+/,'').trim();
  const m=t.match(/^(\d+(?:\.\d+)?)\s*(\+|-|\*|\/|x|mais|menos|vezes|dividido por)\s*(\d+(?:\.\d+)?)$/);
  if(!m)return null;const r=OPS[m[2]](+m[1],+m[3]);
  return Number.isFinite(r)?'Resultado: '+r.toLocaleString('pt-BR',{maximumFractionDigits:6}):'Não dá para dividir por zero.';
@@ -107,14 +123,14 @@ async function clima(c){
  diz(`${g.name}, ${g.admin1||g.country}: ${Math.round(d.current.temperature_2m)} graus agora. Hoje entre ${Math.round(d.daily.temperature_2m_min[0])} e ${Math.round(d.daily.temperature_2m_max[0])}, com ${d.daily.precipitation_probability_max[0]}% de chance de chuva.`);
 }
 function timer(f){
- const m=f.match(/(\d+)\s*(segundo|minuto|hora)/i);if(!m)return diz('Diga o tempo em números, como 5 minutos.');
+ const m=numeros(f.toLowerCase()).match(/(\d+)\s*(segundo|minuto|hora)/);if(!m)return diz('Diga o tempo em números, como 5 minutos.');
  const seg=m[1]*{segundo:1,minuto:60,hora:3600}[m[2].toLowerCase()];
  if(seg>86400)return diz('O máximo é 24 horas.');
  setTimeout(()=>{navigator.vibrate?.([500,200,500]);diz('Tempo esgotado: '+m[0]+(m[1]>1?'s':'')+'.')},seg*1000);
  diz('Temporizador marcado. Mantenha esta página aberta.');
 }
 function apagar(f){
- const n=+f.match(/\d+/)?.[0];if(!mem.fatos[n-1])return diz('Diga o número de uma anotação existente.');
+ const n=+numeros(f.toLowerCase().replace(/[.!?]/g,'')).match(/\d+/)?.[0];if(!mem.fatos[n-1])return diz('Diga o número de uma anotação existente.');
  const [x]=mem.fatos.splice(n-1,1);salvar();diz('Apaguei: '+x);
 }
 function agir(i,c,ex){
@@ -164,4 +180,11 @@ $('imp').onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text(
  if(confirm('Substituir a memória atual por este backup?')){mem=d;salvar();location.reload()}}catch{line('Sistema','Arquivo de backup inválido.')}};
 onoffline=ononline=estado;
 (mem.log??[]).forEach(([w,t])=>line(w,t,true));estado();
+function aprendidos(){
+ if(!mem.ex.length)return line('Sistema','Ainda não aprendi nada com você.',true);
+ mem.ex.forEach(x=>{const b=document.createElement('button');b.textContent='Apagar: "'+x.f+'" → '+(x.r||x.i);
+  b.onclick=()=>{mem.ex=mem.ex.filter(y=>y!==x);salvar();b.remove();estado()};$('log').append(b);b.scrollIntoView()});
+}
+$('ver').onclick=aprendidos;
+navigator.serviceWorker?.register('sw.js').catch(()=>{});
 </script></body></html>
