@@ -23,7 +23,9 @@ function pistas(t){const s=new Set();for(const w of norm(t).split(' ').map(palav
  const x=' '+w+' ';for(let i=0;i<x.length-2;i++)s.add('#'+x.slice(i,i+3))}return s}
 const SEMENTES=Object.entries({youtube:['toca no youtube','pesquisa no youtube','procura no youtube','quero ouvir'],mapa:['onde fica','abre o mapa de','como chegar em','me leva para'],
  ligar:['ligar para','telefona para'],whatsapp:['manda no whatsapp','mensagem no zap'],hora:['que horas são','me diz as horas'],data:['que dia é hoje','qual a data de hoje'],
- lembrar:['lembre que','anote que','guarde que','não me deixe esquecer que'],listar:['o que você lembra','o que você anotou']}).flatMap(([i,l])=>l.map(f=>({f,i})));
+ lembrar:['lembre que','anote que','guarde que','não me deixe esquecer que'],listar:['o que você lembra','o que você anotou'],
+ wiki:['o que é','quem é','quem foi','pesquise sobre'],clima:['como está o tempo em','previsão do tempo em','vai chover em'],
+ timer:['me avise em','timer de','temporizador de'],apagar:['apague a anotação','esqueça a anotação']}).flatMap(([i,l])=>l.map(f=>({f,i})));
 const BASICO=[
  [['oi','olá','e aí'],'Olá. Em que posso ajudar?'],
  [['bom dia'],'Bom dia.'],[['boa tarde'],'Boa tarde.'],[['boa noite'],'Boa noite.'],
@@ -31,7 +33,7 @@ const BASICO=[
  [['obrigado','obrigada','valeu'],'Disponha.'],
  [['tchau','até mais'],'Até mais.'],
  [['quem é você','qual o seu nome'],'Sou o JARVIS, um assistente em construção.'],
- [['o que você faz','me ajuda','ajuda','comandos'],'Abro buscas no YouTube e no mapa, preparo ligação e WhatsApp, digo hora e data, anoto lembretes e faço contas com dois números. O resto você me ensina.'],
+ [['o que você faz','me ajuda','ajuda','comandos'],'Abro buscas no YouTube e no mapa, preparo ligação e WhatsApp, digo hora e data, consulto a Wikipédia e a previsão do tempo, marco temporizador, anoto e apago lembretes e faço contas com dois números. O resto você me ensina.'],
 ].flatMap(([fs,r])=>fs.map(f=>({f,i:'resposta',r})));
 // uma operação entre dois números, sem eval
 const OPS={'+':(a,b)=>a+b,'mais':(a,b)=>a+b,'-':(a,b)=>a-b,'menos':(a,b)=>a-b,'*':(a,b)=>a*b,'x':(a,b)=>a*b,'vezes':(a,b)=>a*b,'/':(a,b)=>a/b,'dividido por':(a,b)=>a/b};
@@ -90,12 +92,42 @@ async function modo(v){
  ouvir();try{tela=await navigator.wakeLock?.request('screen')}catch{}
 }
 function link(url,rotulo){const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';a.textContent=rotulo;$('log').append(a);a.scrollIntoView()}
+async function json(u){const r=await fetch(u,{signal:AbortSignal.timeout(8000)});if(!r.ok)throw new Error(r.status);return r.json()}
+async function wiki(c){
+ const d=await json('https://pt.wikipedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exsentences=2&gsrsearch='+encodeURIComponent(c.replace(/^(um|uma)\s+/i,'')));
+ const p=Object.values(d.query?.pages||{})[0];
+ diz(p?.extract?'Segundo a Wikipédia, '+p.title+': '+p.extract:'Não encontrei isso na Wikipédia.');
+}
+async function clima(c){
+ const cidade=c.replace(/[?!.]/g,'').replace(/\s*\b(hoje|agora)\b/gi,'').trim();
+ if(!cidade)return diz('Diga a cidade. Por exemplo: previsão do tempo em Lages.');
+ const g=(await json('https://geocoding-api.open-meteo.com/v1/search?count=1&language=pt&name='+encodeURIComponent(cidade))).results?.[0];
+ if(!g)return diz('Não achei a cidade '+cidade+'.');
+ const d=await json(`https://api.open-meteo.com/v1/forecast?latitude=${g.latitude}&longitude=${g.longitude}&current=temperature_2m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=1`);
+ diz(`${g.name}, ${g.admin1||g.country}: ${Math.round(d.current.temperature_2m)} graus agora. Hoje entre ${Math.round(d.daily.temperature_2m_min[0])} e ${Math.round(d.daily.temperature_2m_max[0])}, com ${d.daily.precipitation_probability_max[0]}% de chance de chuva.`);
+}
+function timer(f){
+ const m=f.match(/(\d+)\s*(segundo|minuto|hora)/i);if(!m)return diz('Diga o tempo em números, como 5 minutos.');
+ const seg=m[1]*{segundo:1,minuto:60,hora:3600}[m[2].toLowerCase()];
+ if(seg>86400)return diz('O máximo é 24 horas.');
+ setTimeout(()=>{navigator.vibrate?.([500,200,500]);diz('Tempo esgotado: '+m[0]+(m[1]>1?'s':'')+'.')},seg*1000);
+ diz('Temporizador marcado. Mantenha esta página aberta.');
+}
+function apagar(f){
+ const n=+f.match(/\d+/)?.[0];if(!mem.fatos[n-1])return diz('Diga o número de uma anotação existente.');
+ const [x]=mem.fatos.splice(n-1,1);salvar();diz('Apaguei: '+x);
+}
 function agir(i,c,ex){
+ const falha=()=>diz('Não consegui consultar. Verifique a internet.');
+ if(i==='wiki')return c?wiki(c).catch(falha):diz('Sobre o quê?');
+ if(i==='clima')return clima(c).catch(falha);
+ if(i==='timer')return timer(ultima);
+ if(i==='apagar')return apagar(ultima);
  const q=encodeURIComponent(c);
  if(i==='resposta')return diz(ex.r);
  if(i==='hora')return diz('São '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}));
  if(i==='data')return diz(new Date().toLocaleDateString('pt-BR',{dateStyle:'full'}));
- if(i==='listar')return diz(mem.fatos.join('; ')||'Ainda não guardei nada.');
+ if(i==='listar')return diz(mem.fatos.map((f,n)=>(n+1)+': '+f).join('; ')||'Ainda não guardei nada.');
  if(!c)return diz('Faltou dizer o conteúdo.');
  if(i==='lembrar'){mem.fatos.push(c);salvar();return diz('Anotado.')}
  if(i==='ligar'&&!/\d{8}/.test(c.replace(/\D/g,'')))return diz('Preciso do número. Ainda não leio seus contatos.');
@@ -103,12 +135,12 @@ function agir(i,c,ex){
  link(urls[i],'Toque para abrir '+i+': '+c);diz('Pronto, falta você tocar.');
 }
 function ensinar(f){
- const op=['youtube','mapa','ligar','whatsapp','lembrar','hora','data','listar'];
+ const op=['youtube','mapa','ligar','whatsapp','lembrar','hora','data','listar','wiki','clima','timer','apagar'];
  const e=prompt('Não sei o que fazer com: "'+f+'"\nDigite uma ação ('+op.join(', ')+') ou a resposta que devo dar:');
  if(!e?.trim())return;
  const i=e.trim().toLowerCase(),ex={f};
  if(op.includes(i)){ex.i=i;
-  if(!['hora','data','listar'].includes(i)){const c=prompt('Qual parte da frase é o conteúdo?',f);if(c===null)return;ex.g=f.toLowerCase().replace(c.trim().toLowerCase(),' ').trim()}
+  if(!['hora','data','listar','timer','apagar'].includes(i)){const c=prompt('Qual parte da frase é o conteúdo?',f);if(c===null)return;ex.g=f.toLowerCase().replace(c.trim().toLowerCase(),' ').trim()}
  }else Object.assign(ex,{i:'resposta',r:e.trim()});
  mem.ex.push(ex);salvar();diz('Aprendido.');
 }
